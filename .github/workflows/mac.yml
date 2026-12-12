@@ -9,7 +9,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: scripts/swift-test.sh
       - run: scripts/build-app.sh --no-open
-      - name: Verify bundled dashboard
+      - name: Render native dashboard with synthetic data
+        timeout-minutes: 2
         run: |
-          build/Inputscape.app/Contents/MacOS/Inputscape --demo > "$RUNNER_TEMP/dashboard.html"
-          grep -q '今日节奏' "$RUNNER_TEMP/dashboard.html"
+          build/Inputscape.app/Contents/MacOS/Inputscape --snapshot "$RUNNER_TEMP/Inputscape.png"
+          sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP/Inputscape.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inputscape-native-preview
+          path: ${{ runner.temp }}/Inputscape.png
+          if-no-files-found: error

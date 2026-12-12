@@ -20,6 +20,11 @@ public struct Minute: Codable, Equatable {
     public let time: Int
     public private(set) var counts: [String: Int] = [:]
 
+    init(time: Int, counts: [String: Int] = [:]) {
+        self.time = time
+        self.counts = counts
+    }
+
     mutating func add(_ action: Action) {
         counts[action.rawValue, default: 0] += 1
     }
@@ -30,6 +35,26 @@ public struct Journal {
     private var lastScroll: Date?
     private var pending = Set<Int>()
     private let file: URL
+    private var database: Database?
+    private var dirtyHours = Set<Int>()
+    public private(set) var heat: [Int: [String: Int]] = [:]
+
+    public init(database url: URL, legacy: URL) throws {
+        file = url
+        let db = try Database(url)
+        try db.migrate(legacy)
+        (minutes, heat) = try db.load()
+        database = db
+    }
+
+    public mutating func press(_ code: UInt64, shortcut: Bool, at date: Date = Date()) {
+        record(.key(Int(truncatingIfNeeded: code), shortcut: shortcut), at: date)
+        guard let key = KeyCodeMapper.keyID(for: code) ?? KeyCodeMapper.specialKeyMap[code] else { return }
+        let hour = Int(floor(date.timeIntervalSince1970 / 3600)) * 3600
+        heat[hour, default: [:]][key, default: 0] += 1
+        dirtyHours.insert(hour)
+    }
+
     public init(file: URL) throws {
         self.file = file
         guard FileManager.default.fileExists(atPath: file.path) else { return }
@@ -72,17 +97,24 @@ public struct Journal {
     @discardableResult
     public mutating func save() throws -> [Minute] {
         guard !pending.isEmpty else { return [] }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
-            withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(minutes).write(to: file, options: .atomic)
-        defer { pending.removeAll() }
-        return pending.sorted().map { minutes[position($0)] }
+        let delta = pending.sorted().map { minutes[position($0)] }
+        if let database {
+            try database.save(delta, heat: Dictionary(uniqueKeysWithValues: dirtyHours.map { ($0, heat[$0]!) }))
+        } else {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(minutes).write(to: file, options: .atomic)
+        }
+        pending.removeAll()
+        dirtyHours.removeAll()
+        return delta
     }
 
     public mutating func clear() throws {
-        if FileManager.default.fileExists(atPath: file.path) {
-            try FileManager.default.removeItem(at: file)
-        }
+        if let database { try database.erase() }
+        else if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        heat.removeAll()
+        dirtyHours.removeAll()
         minutes.removeAll()
         lastScroll = nil
         pending.removeAll()

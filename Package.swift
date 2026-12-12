@@ -4,9 +4,9 @@ import PackageDescription
 let package = Package(
     name: "Inputscape", platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "Pulse"),
-        .executableTarget(name: "Inputscape", dependencies: ["Pulse"],
-                          resources: [.copy("dashboard.html")]),
+        .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
+        .target(name: "Pulse", dependencies: ["CSQLite"]),
+        .executableTarget(name: "Inputscape", dependencies: ["Pulse"]),
         .testTarget(name: "PulseTests", dependencies: ["Pulse"])
     ]
 )
