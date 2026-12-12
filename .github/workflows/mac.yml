@@ -1,0 +1,15 @@
+name: Inputscape macOS
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/swift-test.sh
+      - run: scripts/build-app.sh --no-open
+      - name: Verify bundled dashboard
+        run: |
+          build/Inputscape.app/Contents/MacOS/Inputscape --demo > "$RUNNER_TEMP/dashboard.html"
+          grep -q '今日节奏' "$RUNNER_TEMP/dashboard.html"
