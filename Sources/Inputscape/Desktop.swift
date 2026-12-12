@@ -19,6 +19,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WK
     private var tap: CFMachPort?
     private var ready = false
     private var changed = true
+    private var needsSnapshot = true
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -69,8 +70,15 @@ final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        needsSnapshot = true
+        changed = true
         ready = true
         refresh()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ready = false
+        webView.reload()
     }
 
     private func stop() {
@@ -123,12 +131,17 @@ final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WK
 
     private func refresh() {
         item.button?.title = tap == nil ? "◌ 暂停" : "● 记录中"
-        guard ready, changed else { return }
+        guard changed else { return }
         do {
-            try journal.save()
-            let data = try JSONEncoder().encode(journal.minutes)
+            let delta = try journal.save()
+            guard ready else { changed = false; return }
+            let method = needsSnapshot ? "update" : "patch"
+            let data = try JSONEncoder().encode(needsSnapshot ? journal.minutes : delta)
+            needsSnapshot = false
             let rows = String(decoding: data, as: UTF8.self)
-            web.evaluateJavaScript("update(\(rows), \(tap != nil))", completionHandler: nil)
+            web.evaluateJavaScript("\(method)(\(rows), \(tap != nil))") { [weak self] _, error in
+                if error != nil { self?.needsSnapshot = true }
+            }
             changed = false
         } catch {
             stop()
@@ -150,7 +163,7 @@ final class Desktop: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WK
             dialog.addButton(withTitle: "删除")
             guard dialog.runModal() == .alertSecondButtonReturn else { return }
             stop()
-            do { try journal.clear() } catch { NSAlert(error: error).runModal() }
+            do { try journal.clear(); needsSnapshot = true } catch { NSAlert(error: error).runModal() }
         case "export":
             let panel = NSSavePanel()
             panel.nameFieldStringValue = "Inputscape.json"

@@ -26,22 +26,33 @@ public struct Minute: Codable, Equatable {
 }
 
 public struct Journal {
-    private var rows: [Int: Minute] = [:]
+    public private(set) var minutes: [Minute] = []
     private var lastScroll: Date?
-    private var dirty = false
+    private var pending = Set<Int>()
     private let file: URL
-    public var minutes: [Minute] { rows.values.sorted { $0.time < $1.time } }
-
     public init(file: URL) throws {
         self.file = file
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         let data = try Data(contentsOf: file)
-        for row in try JSONDecoder().decode([Minute].self, from: data) {
-            guard rows[row.time] == nil, row.time % 60 == 0,
+        for row in try JSONDecoder().decode([Minute].self, from: data).sorted(by: { $0.time < $1.time }) {
+            guard minutes.last?.time != row.time, row.time % 60 == 0,
                   row.counts.allSatisfy({ Action(rawValue: $0.key) != nil && $0.value > 0 })
             else { throw CocoaError(.fileReadCorruptFile) }
-            rows[row.time] = row
+            minutes.append(row)
         }
+    }
+
+    // Most events update the last minute. Handle clock corrections in sorted order.
+    private func position(_ time: Int) -> Int {
+        if let last = minutes.last, time >= last.time {
+            return minutes.count - (time == last.time ? 1 : 0)
+        }
+        var low = 0, high = minutes.count
+        while low < high {
+            let mid = (low + high) / 2
+            if minutes[mid].time < time { low = mid + 1 } else { high = mid }
+        }
+        return low
     }
 
     public mutating func record(_ action: Action, at now: Date = Date()) {
@@ -50,24 +61,30 @@ public struct Journal {
             if let lastScroll, (0..<0.45).contains(now.timeIntervalSince(lastScroll)) { return }
         }
         let time = Int(floor(now.timeIntervalSince1970 / 60)) * 60
-        rows[time, default: Minute(time: time)].add(action)
-        dirty = true
+        let index = position(time)
+        if index == minutes.count || minutes[index].time != time {
+            minutes.insert(Minute(time: time), at: index)
+        }
+        minutes[index].add(action)
+        pending.insert(time)
     }
 
-    public mutating func save() throws {
-        guard dirty else { return }
+    @discardableResult
+    public mutating func save() throws -> [Minute] {
+        guard !pending.isEmpty else { return [] }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
             withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try JSONEncoder().encode(minutes).write(to: file, options: .atomic)
-        dirty = false
+        defer { pending.removeAll() }
+        return pending.sorted().map { minutes[position($0)] }
     }
 
     public mutating func clear() throws {
         if FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.removeItem(at: file)
         }
-        rows.removeAll()
+        minutes.removeAll()
         lastScroll = nil
-        dirty = false
+        pending.removeAll()
     }
 }

@@ -58,4 +58,33 @@ final class JournalTests: XCTestCase {
         XCTAssertThrowsError(try Journal(file: file))
         XCTAssertEqual(try Data(contentsOf: file),bytes)
     }
+
+    func testIncrementalSaveReturnsOnlyChangedMinutes() throws {
+        var journal = try Journal(file: file)
+        let start = Date(timeIntervalSince1970: 120)
+        journal.record(.left, at: start)
+        journal.record(.right, at: start.addingTimeInterval(120))
+        XCTAssertEqual(try journal.save().map(\.time), [120, 240])
+        XCTAssertTrue(try journal.save().isEmpty)
+
+        journal.record(.left, at: start.addingTimeInterval(10))
+        journal.record(.left, at: start.addingTimeInterval(15))
+        journal.record(.click, at: start.addingTimeInterval(60))
+        let delta = try journal.save()
+        XCTAssertEqual(delta.map(\.time), [120, 180])
+        XCTAssertEqual(delta.first?.counts["left"], 3)
+        XCTAssertEqual(try Journal(file: file).minutes.map(\.time), [120, 180, 240])
+    }
+
+    func testFailedSaveKeepsChangesForRetry() throws {
+        var journal = try Journal(file: file)
+        journal.record(.space)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try journal.save())
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(try journal.save().count, 1)
+        journal.record(.click)
+        try journal.clear()
+        XCTAssertTrue(try journal.save().isEmpty)
+    }
 }
